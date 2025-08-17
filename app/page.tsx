@@ -8,6 +8,10 @@ import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Send, MoreVertical, Moon, Sun } from "lucide-react";
 import { PasswordDialog } from "@/components/password-dialog";
+import Markdown from "react-markdown";
+import { chartResultToJSON } from "@/utils/chart-result-to-json";
+import { ChartBlock } from "@/components/chart-block";
+import { getStringBetween } from "@/utils/getStringBetween";
 
 interface Message {
   id: string;
@@ -31,6 +35,7 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
   const toggleDarkMode = () => {
     setIsDarkMode(!isDarkMode);
@@ -59,50 +64,100 @@ export default function ChatPage() {
     await setMessages((prev) => [...prev, message]);
     setNewMessage("");
 
-    const loadingMsg: Message = {
-      id: `${messages.length + 1}`,
-      content: "loading...",
-      sender: "other",
-      timestamp: new Date(Date.now() - 1000 * 60 * 30),
-      senderName: "Alex",
-    };
-    await setMessages((prev) => [...prev, loadingMsg]);
-    const response = await fetch("api/ask", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        question: message.content,
-      }),
-    });
-
-    let aiMessage: Message;
-
-    if (!response.ok) {
-      aiMessage = {
+    setIsLoading(true);
+    try {
+      const loadingMsg: Message = {
         id: `${messages.length + 1}`,
-        content: "Server error occurred",
+        content: "loading...",
         sender: "other",
         timestamp: new Date(Date.now() - 1000 * 60 * 30),
         senderName: "Alex",
       };
-    } else {
-      const res = await response.json();
-      aiMessage = {
-        id: `${messages.length + 1}`,
-        content: res?.result,
-        sender: "other",
-        timestamp: new Date(Date.now() - 1000 * 60 * 30),
-        senderName: "Alex",
-      };
+      await setMessages((prev) => [...prev, loadingMsg]);
+      const response = await fetch("api/ask", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          question: message.content,
+        }),
+      });
+
+      let aiMessage: Message;
+
+      let chartResult: string | undefined = undefined;
+
+      if (!response.ok) {
+        aiMessage = {
+          id: `${messages.length + 1}`,
+          content: "Server error occurred",
+          sender: "other",
+          timestamp: new Date(Date.now() - 1000 * 60 * 30),
+          senderName: "Alex",
+        };
+      } else {
+        const res = await response.json();
+
+        if (!res?.result?.formattedResult && !res?.result?.chartResult) {
+          aiMessage = {
+            id: `${messages.length + 1}`,
+            content: "Server error occurred",
+            sender: "other",
+            timestamp: new Date(Date.now() - 1000 * 60 * 30),
+            senderName: "Alex",
+          };
+        } else {
+          aiMessage = {
+            id: `${messages.length + 1}`,
+            content: <Markdown>{res?.result.formattedResult}</Markdown>,
+            sender: "other",
+            timestamp: new Date(Date.now() - 1000 * 60 * 30),
+            senderName: "Alex",
+          };
+          chartResult = res?.result.chartResult;
+        }
+      }
+
+      await setMessages((prev) => {
+        const arr = [...prev];
+        arr[arr.length - 1] = aiMessage;
+        return arr;
+      });
+
+      //render chart
+      const parsedResult = chartResultToJSON(chartResult);
+      if (parsedResult) {
+        // const xAxis = getStringBetween(chartResult, '"xAxis": "', '",');
+        // const yAxis = getStringBetween(chartResult, '"yAxis": "', '"}');
+
+        const aiChart: Message = {
+          id: `${messages.length + 1}chart`,
+          content: (
+            <ChartBlock
+              data={parsedResult.data}
+              xAxis={parsedResult.xAxis}
+              yAxis={parsedResult.yAxis}
+            />
+          ),
+          sender: "other",
+          timestamp: new Date(Date.now() - 1000 * 60 * 30),
+          senderName: "Alex",
+        };
+
+        setTimeout(() => {
+          setMessages((prev) => {
+            const arr = [...prev];
+            arr.push(aiChart);
+            return arr;
+          });
+        });
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setIsLoading(false);
     }
-
-    setMessages((prev) => {
-      const arr = [...prev];
-      arr[arr.length - 1] = aiMessage;
-      return arr;
-    });
   };
 
   const formatTime = (date: Date) => {
@@ -198,7 +253,7 @@ export default function ChatPage() {
                       : "bg-gray-500 text-white"
                   }`}
                 >
-                  {message.sender === "user" ? "YU" : "AX"}
+                  {message.sender === "user" ? "YU" : "AI"}
                 </AvatarFallback>
               </Avatar>
               <div
@@ -248,7 +303,7 @@ export default function ChatPage() {
             }`}
             maxLength={500}
           />
-          <Button type="submit" disabled={!newMessage.trim()}>
+          <Button type="submit" disabled={isLoading || !newMessage.trim()}>
             <Send className="h-4 w-4" />
           </Button>
         </form>
